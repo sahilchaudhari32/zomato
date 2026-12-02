@@ -20,6 +20,8 @@ const USER_ORDER_SERVICE_URL =
   process.env.USER_ORDER_SERVICE_URL || "http://localhost:5001";
 const RESTAURANT_SERVICE_URL =
   process.env.RESTAURANT_SERVICE_URL || "http://localhost:5002";
+const DELIVERY_SERVICE_URL =
+  process.env.DELIVERY_SERVICE_URL || "http://localhost:5003";
 
 // User + Auth Service (handles /api/auth/*)
 app.use(
@@ -73,6 +75,26 @@ app.use(
         if (!res.headersSent) {
           res.status(502).json({
             message: "Restaurant service unavailable",
+            error: err.message
+          });
+        }
+      }
+    }
+  })
+);
+
+// Delivery Service (handles /api/riders/* and /api/delivery-boys/*)
+app.use(
+  createProxyMiddleware({
+    target: DELIVERY_SERVICE_URL,
+    changeOrigin: true,
+    pathFilter: ["/api/riders", "/api/delivery-boys"],
+    on: {
+      error: (err, req, res) => {
+        console.error("Delivery proxy error:", err.message);
+        if (!res.headersSent) {
+          res.status(502).json({
+            message: "Delivery service unavailable",
             error: err.message
           });
         }

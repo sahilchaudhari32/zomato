@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const DeliveryBoy = require("../models/DeliveryBoy");
 const DeliveryTask = require("../models/DeliveryTask");
+const publishDeliveryEvent = require("../rabbitmq/publisher");
 
 const sanitizeRider = (rider) => {
   const obj = rider.toObject ? rider.toObject() : { ...rider };
@@ -241,6 +242,13 @@ exports.acceptDelivery = async (req, res) => {
     task.responseAt = new Date();
     await task.save();
 
+    publishDeliveryEvent({
+      type: "delivery.accepted",
+      orderId: task.orderId,
+      deliveryBoyId: req.deliveryBoy.id,
+      taskId: task._id
+    });
+
     return res.json({ message: "Delivery accepted", task });
   } catch (err) {
     return res.status(500).json({ message: err.message });
@@ -293,6 +301,13 @@ exports.cancelDeliveryAssignment = async (req, res) => {
       { availability: "online", activeTask: null }
     );
 
+    publishDeliveryEvent({
+      type: "delivery.cancelled",
+      orderId: task.orderId,
+      deliveryBoyId: task.deliveryBoy,
+      taskId: task._id
+    });
+
     return res.json({ message: "Delivery assignment cancelled", task });
   } catch (err) {
     return res.status(500).json({ message: err.message });
@@ -317,14 +332,30 @@ exports.confirmOrderPickup = (req, res) =>
   transitionTaskStatus(req, res, {
     allowedFrom: ["arrived_at_restaurant"],
     nextStatus: "picked_up",
-    timestampField: "pickedUpAt"
+    timestampField: "pickedUpAt",
+    onComplete: async (task) => {
+      publishDeliveryEvent({
+        type: "delivery.picked_up",
+        orderId: task.orderId,
+        deliveryBoyId: req.deliveryBoy.id,
+        taskId: task._id
+      });
+    }
   });
 
 exports.startDelivery = (req, res) =>
   transitionTaskStatus(req, res, {
     allowedFrom: ["picked_up"],
     nextStatus: "out_for_delivery",
-    timestampField: "deliveryStartedAt"
+    timestampField: "deliveryStartedAt",
+    onComplete: async (task) => {
+      publishDeliveryEvent({
+        type: "delivery.out_for_delivery",
+        orderId: task.orderId,
+        deliveryBoyId: req.deliveryBoy.id,
+        taskId: task._id
+      });
+    }
   });
 
 exports.arriveAtCustomer = (req, res) =>
@@ -332,10 +363,16 @@ exports.arriveAtCustomer = (req, res) =>
     allowedFrom: ["out_for_delivery"],
     nextStatus: "delivered",
     timestampField: "deliveredAt",
-    onComplete: async () => {
+    onComplete: async (task) => {
       await DeliveryBoy.findByIdAndUpdate(req.deliveryBoy.id, {
         availability: "online",
         activeTask: null
+      });
+      publishDeliveryEvent({
+        type: "delivery.delivered",
+        orderId: task.orderId,
+        deliveryBoyId: req.deliveryBoy.id,
+        taskId: task._id
       });
     }
   });
