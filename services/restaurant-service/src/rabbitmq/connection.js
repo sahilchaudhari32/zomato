@@ -2,24 +2,52 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "../../.env") });
 const amqp = require("amqplib");
 
-let channel;
+let channel = null;
+let isConnecting = false;
 
 const EXCHANGE = "zomato_events";
 const QUEUE = "order_events";
 
-const connectRabbitMQ = async () => {
+const connectRabbitMQ = async (onReady) => {
+  if (isConnecting) return;
+  isConnecting = true;
+
   try {
-    const connection = await amqp.connect(process.env.RABBITMQ_URL);
-    channel = await connection.createChannel();
+    const connection = await amqp.connect(process.env.RABBITMQ_URL, {
+      heartbeat: 60
+    });
 
-    await channel.assertExchange(EXCHANGE, "topic", { durable: true });
-    await channel.assertQueue(QUEUE, { durable: true });
-    await channel.bindQueue(QUEUE, EXCHANGE, "order.*");
+    connection.on("error", (err) => {
+      console.error("RabbitMQ connection error:", err.message);
+    });
 
+    connection.on("close", () => {
+      console.warn("RabbitMQ connection closed. Reconnecting in 5s...");
+      channel = null;
+      isConnecting = false;
+      setTimeout(() => connectRabbitMQ(onReady), 5000);
+    });
+
+    const ch = await connection.createChannel();
+    ch.on("error", (err) => {
+      console.error("RabbitMQ channel error:", err.message);
+    });
+
+    await ch.assertExchange(EXCHANGE, "topic", { durable: true });
+    await ch.assertQueue(QUEUE, { durable: true });
+    await ch.bindQueue(QUEUE, EXCHANGE, "order.*");
+
+    channel = ch;
+    isConnecting = false;
     console.log("Restaurant Service connected to RabbitMQ");
+
+    if (typeof onReady === "function") {
+      onReady();
+    }
   } catch (error) {
-    console.error("RabbitMQ connection failed:", error.message);
-    process.exit(1);
+    isConnecting = false;
+    console.error("RabbitMQ connection failed:", error.message, "- retrying in 5s");
+    setTimeout(() => connectRabbitMQ(onReady), 5000);
   }
 };
 

@@ -189,13 +189,22 @@ exports.sendDeliveryRequest = async (req, res) => {
       });
     }
 
-    const riderQuery = deliveryBoyId
-      ? { _id: deliveryBoyId, availability: "online", activeTask: null }
-      : { availability: "online", activeTask: null };
-
-    const rider = await DeliveryBoy.findOne(riderQuery);
-    if (!rider) {
-      return res.status(400).json({ message: "No available online rider found" });
+    let rider;
+    if (deliveryBoyId) {
+      rider = await DeliveryBoy.findById(deliveryBoyId);
+      if (!rider) {
+        return res.status(404).json({ message: "Rider not found" });
+      }
+      if (rider.availability !== "online" || rider.activeTask !== null) {
+        return res.status(400).json({
+          message: `Rider '${rider.name}' is currently '${rider.availability}' and not available`
+        });
+      }
+    } else {
+      rider = await DeliveryBoy.findOne({ availability: "online", activeTask: null });
+      if (!rider) {
+        return res.status(400).json({ message: "No available online rider found" });
+      }
     }
 
     const task = await DeliveryTask.create({

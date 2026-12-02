@@ -68,10 +68,6 @@ const startServer =
     try {
       await connectDB();
 
-      await connectRabbitMQ();
-
-      startConsumer();
-
       app.listen(
         PORT,
         () => {
@@ -80,6 +76,8 @@ const startServer =
           );
         }
       );
+
+      connectRabbitMQ(startConsumer);
 
     } catch (error) {
       console.error(

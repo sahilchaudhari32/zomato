@@ -2,56 +2,65 @@ const Restaurant =
   require("../models/Restaurant");
 
 
-// CREATE RESTAURANT
-const createRestaurant =
-  async (
-    req,
-    res
-  ) => {
-
-    try {
-
-      const {
-        name,
-        address
-      } = req.body;
-
-
-      if (
-        !name ||
-        !address
-      ) {
+// CREATE RESTAURANT (single object or bulk array)
+const createRestaurant = async (req, res) => {
+  try {
+    if (Array.isArray(req.body)) {
+      if (req.body.length === 0) {
         return res.status(400).json({
-          message:
-            "Name and address are required"
+          message: "At least one restaurant is required"
         });
       }
 
+      const payload = [];
+      for (let i = 0; i < req.body.length; i++) {
+        const item = req.body[i];
+        const name = item?.name?.trim();
+        const address = item?.address?.trim();
 
-      const restaurant =
-        await Restaurant.create({
-          name,
-          address
-        });
+        if (!name || !address) {
+          return res.status(400).json({
+            message: `Name and address are required for item at index ${i}`
+          });
+        }
 
+        payload.push({ name, address });
+      }
 
-      res.status(201).json({
-        message:
-          "Restaurant created",
+      const restaurants = await Restaurant.insertMany(payload);
 
-        restaurant
-      });
-
-    } catch (error) {
-
-      console.error(error);
-
-      res.status(500).json({
-        message:
-          "Server error"
+      return res.status(201).json({
+        message: "Restaurants created",
+        count: restaurants.length,
+        restaurants
       });
     }
-  };
+
+    const { name, address } = req.body || {};
+
+    if (!name || !address) {
+      return res.status(400).json({
+        message: "Name and address are required"
+      });
+    }
+
+    const restaurant = await Restaurant.create({
+      name,
+      address
+    });
+
+    return res.status(201).json({
+      message: "Restaurant created",
+      restaurant
+    });
+  } catch (error) {
+    console.error(error);
+
+    return res.status(500).json({
+      message: "Server error"
+    });
+  }
+};
 
 
 // GET RESTAURANTS

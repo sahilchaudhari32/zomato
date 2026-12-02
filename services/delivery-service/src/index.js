@@ -28,12 +28,12 @@ const PORT = process.env.PORT || 5003;
 const startServer = async () => {
   try {
     await connectDB();
-    await connectRabbitMQ();
-    startConsumer();
 
     app.listen(PORT, () => {
       console.log(`Delivery Service running on port ${PORT}`);
     });
+
+    connectRabbitMQ(startConsumer);
   } catch (error) {
     console.error("Failed to start Delivery Service:", error.message);
     process.exit(1);

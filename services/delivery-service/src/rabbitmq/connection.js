@@ -2,28 +2,56 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "../../.env") });
 const amqp = require("amqplib");
 
-let channel;
+let channel = null;
+let isConnecting = false;
 
 const EXCHANGE = "zomato_events";
 const DELIVERY_QUEUE = "delivery_events";
 const ORDER_STATUS_QUEUE = "order_status_events";
 
-const connectRabbitMQ = async () => {
+const connectRabbitMQ = async (onReady) => {
+  if (isConnecting) return;
+  isConnecting = true;
+
   try {
-    const connection = await amqp.connect(process.env.RABBITMQ_URL);
-    channel = await connection.createChannel();
+    const connection = await amqp.connect(process.env.RABBITMQ_URL, {
+      heartbeat: 60
+    });
 
-    await channel.assertExchange(EXCHANGE, "topic", { durable: true });
+    connection.on("error", (err) => {
+      console.error("RabbitMQ connection error:", err.message);
+    });
 
-    await channel.assertQueue(DELIVERY_QUEUE, { durable: true });
-    await channel.bindQueue(DELIVERY_QUEUE, EXCHANGE, "order.*");
+    connection.on("close", () => {
+      console.warn("RabbitMQ connection closed. Reconnecting in 5s...");
+      channel = null;
+      isConnecting = false;
+      setTimeout(() => connectRabbitMQ(onReady), 5000);
+    });
 
-    await channel.assertQueue(ORDER_STATUS_QUEUE, { durable: true });
+    const ch = await connection.createChannel();
+    ch.on("error", (err) => {
+      console.error("RabbitMQ channel error:", err.message);
+    });
 
+    await ch.assertExchange(EXCHANGE, "topic", { durable: true });
+
+    await ch.assertQueue(DELIVERY_QUEUE, { durable: true });
+    await ch.bindQueue(DELIVERY_QUEUE, EXCHANGE, "order.*");
+
+    await ch.assertQueue(ORDER_STATUS_QUEUE, { durable: true });
+
+    channel = ch;
+    isConnecting = false;
     console.log("Delivery Service connected to RabbitMQ");
+
+    if (typeof onReady === "function") {
+      onReady();
+    }
   } catch (error) {
-    console.error("RabbitMQ connection failed:", error.message);
-    process.exit(1);
+    isConnecting = false;
+    console.error("RabbitMQ connection failed:", error.message, "- retrying in 5s");
+    setTimeout(() => connectRabbitMQ(onReady), 5000);
   }
 };
 
