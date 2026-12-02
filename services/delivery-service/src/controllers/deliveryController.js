@@ -3,171 +3,339 @@ const jwt = require("jsonwebtoken");
 const DeliveryBoy = require("../models/DeliveryBoy");
 const DeliveryTask = require("../models/DeliveryTask");
 
-// POST /api/delivery-boys/register
-exports.register = async (req, res) => {
+const sanitizeRider = (rider) => {
+  const obj = rider.toObject ? rider.toObject() : { ...rider };
+  delete obj.password;
+  return obj;
+};
+
+const transitionTaskStatus = async (req, res, { allowedFrom, nextStatus, timestampField, onComplete }) => {
+  try {
+    const task = await DeliveryTask.findOne({
+      _id: req.params.taskId,
+      deliveryBoy: req.deliveryBoy.id
+    });
+
+    if (!task) {
+      return res.status(404).json({ message: "Delivery task not found" });
+    }
+
+    if (!allowedFrom.includes(task.status)) {
+      return res.status(400).json({
+        message: `Cannot transition from '${task.status}' to '${nextStatus}'`
+      });
+    }
+
+    task.status = nextStatus;
+    if (timestampField) {
+      task[timestampField] = new Date();
+    }
+    await task.save();
+
+    if (onComplete) {
+      await onComplete(task);
+    }
+
+    return res.json({ message: `Status updated to ${nextStatus}`, task });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.registerRider = async (req, res) => {
   try {
     const { name, email, password, phone } = req.body;
+
     if (!name || !email || !password || !phone) {
-      return res.status(400).json({ message: "name, email, password and phone are required" });
+      return res.status(400).json({ message: "name, email, password, and phone are required" });
     }
-    if (password.length < 6) return res.status(400).json({ message: "Password must be at least 6 characters" });
-    const normalizedEmail = email.toLowerCase().trim();
-    if (await DeliveryBoy.findOne({ email: normalizedEmail })) {
-      return res.status(409).json({ message: "Email already registered" });
+
+    const existing = await DeliveryBoy.findOne({ email: email.toLowerCase().trim() });
+    if (existing) {
+      return res.status(409).json({ message: "Rider with this email already exists" });
     }
-    const deliveryBoy = await DeliveryBoy.create({
-      name, email: normalizedEmail, phone, password: await bcrypt.hash(password, 10)
+
+    const rider = await DeliveryBoy.create({
+      name,
+      email,
+      password: await bcrypt.hash(password, 10),
+      phone
     });
+
     return res.status(201).json({
-      message: "Delivery boy registered",
-      deliveryBoy: { id: deliveryBoy._id, name, email: deliveryBoy.email, phone, availability: deliveryBoy.availability }
+      message: "Rider registered successfully",
+      rider: sanitizeRider(rider)
     });
-  } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ message: "Email already registered" });
-    console.error("Delivery boy register:", error);
-    res.status(500).json({ message: "Server error" });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
   }
 };
 
-// POST /api/delivery-boys/login
-exports.login = async (req, res) => {
+exports.loginRider = async (req, res) => {
   try {
     const { email, password } = req.body;
-    if (!email || !password) return res.status(400).json({ message: "email and password are required" });
-    const boy = await DeliveryBoy.findOne({ email: email.toLowerCase().trim() });
-    if (!boy || !(await bcrypt.compare(password, boy.password))) {
-      return res.status(401).json({ message: "Invalid email or password" });
+
+    if (!email || !password) {
+      return res.status(400).json({ message: "email and password are required" });
     }
-    const token = jwt.sign({ id: boy._id, email: boy.email, role: "deliveryBoy" }, process.env.JWT_SECRET, { expiresIn: "1d" });
-    res.json({
-      message: "Login successful",
+
+    const rider = await DeliveryBoy.findOne({ email: email.toLowerCase().trim() });
+    if (!rider || !(await bcrypt.compare(password, rider.password))) {
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+
+    const token = jwt.sign(
+      { id: rider._id, tokenVersion: rider.tokenVersion },
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    return res.json({
       token,
-      deliveryBoy: { id: boy._id, name: boy.name, email: boy.email, phone: boy.phone, availability: boy.availability }
+      rider: sanitizeRider(rider)
     });
-  } catch (error) {
-    console.error("Delivery boy login:", error);
-    res.status(500).json({ message: "Server error" });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
   }
 };
 
-// GET /api/delivery-boys/me
-exports.getProfile = async (req, res) => {
-  const boy = await DeliveryBoy.findById(req.deliveryBoy.id).select("-password");
-  if (!boy) return res.status(404).json({ message: "Delivery boy not found" });
-  res.json({ deliveryBoy: boy });
-};
-
-// PATCH /api/delivery-boys/availability
-exports.setAvailability = async (req, res) => {
+exports.logoutRider = async (req, res) => {
   try {
-    const { availability } = req.body;
-    if (!["online", "offline"].includes(availability)) {
-      return res.status(400).json({ message: "availability must be online or offline" });
-    }
-    const boy = await DeliveryBoy.findById(req.deliveryBoy.id);
-    if (!boy) return res.status(404).json({ message: "Delivery boy not found" });
-    if (boy.availability === "busy") return res.status(409).json({ message: "Finish your active delivery before changing availability" });
-    boy.availability = availability;
-    await boy.save();
-    res.json({ message: `You are now ${availability}`, availability: boy.availability });
-  } catch (error) {
-    console.error("Availability update:", error);
-    res.status(500).json({ message: "Server error" });
-  }
-};
-
-// GET /api/delivery-boys/tasks (current delivery boy's offers/tasks)
-exports.getMyTasks = async (req, res) => {
-  try {
-    const tasks = await DeliveryTask.find({ deliveryBoy: req.deliveryBoy.id }).sort({ createdAt: -1 });
-    res.json({ tasks });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
-  }
-};
-
-// POST /api/delivery-boys/tasks/:taskId/respond { action: "accept" | "decline" }
-exports.respondToTask = async (req, res) => {
-  const { action } = req.body;
-  if (!["accept", "decline"].includes(action)) return res.status(400).json({ message: "action must be accept or decline" });
-
-  try {
-    const task = await DeliveryTask.findOne({ _id: req.params.taskId, deliveryBoy: req.deliveryBoy.id });
-    if (!task) return res.status(404).json({ message: "Task not found" });
-    if (task.status !== "offered") return res.status(409).json({ message: `Task is already ${task.status}` });
-
-    if (action === "decline") {
-      task.status = "declined";
-      task.responseAt = new Date();
-      await task.save();
-      return res.json({ message: "Task declined", task });
+    if (req.rider.availability === "busy") {
+      return res.status(400).json({ message: "Cannot logout while on an active delivery" });
     }
 
-    // Atomic claim: only one offered task can be accepted while boy is online.
-    const boy = await DeliveryBoy.findOneAndUpdate(
+    await DeliveryBoy.findByIdAndUpdate(req.deliveryBoy.id, {
+      $inc: { tokenVersion: 1 },
+      availability: "offline"
+    });
+
+    return res.json({ message: "Rider logged out successfully" });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getRiderProfile = async (req, res) => {
+  try {
+    return res.json({ rider: req.rider });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.goOnline = async (req, res) => {
+  try {
+    if (req.rider.availability === "busy") {
+      return res.status(400).json({ message: "Rider is currently busy with an active delivery" });
+    }
+
+    req.rider.availability = "online";
+    await req.rider.save();
+
+    return res.json({ message: "Rider is now online", availability: req.rider.availability });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.goOffline = async (req, res) => {
+  try {
+    if (req.rider.availability === "busy") {
+      return res.status(400).json({ message: "Cannot go offline while on an active delivery" });
+    }
+
+    req.rider.availability = "offline";
+    await req.rider.save();
+
+    return res.json({ message: "Rider is now offline", availability: req.rider.availability });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getRiderStatus = async (req, res) => {
+  try {
+    return res.json({
+      availability: req.rider.availability,
+      activeTask: req.rider.activeTask
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getRiderCurrentOrder = async (req, res) => {
+  try {
+    if (!req.rider.activeTask) {
+      return res.json({ currentOrder: null });
+    }
+
+    const task = await DeliveryTask.findById(req.rider.activeTask);
+    return res.json({ currentOrder: task || null });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.sendDeliveryRequest = async (req, res) => {
+  try {
+    const { deliveryBoyId, orderId, restaurantId, pickupAddress, deliveryAddress, items } = req.body;
+
+    if (!orderId || !restaurantId || !pickupAddress || !deliveryAddress) {
+      return res.status(400).json({
+        message: "orderId, restaurantId, pickupAddress, and deliveryAddress are required"
+      });
+    }
+
+    const riderQuery = deliveryBoyId
+      ? { _id: deliveryBoyId, availability: "online", activeTask: null }
+      : { availability: "online", activeTask: null };
+
+    const rider = await DeliveryBoy.findOne(riderQuery);
+    if (!rider) {
+      return res.status(400).json({ message: "No available online rider found" });
+    }
+
+    const task = await DeliveryTask.create({
+      deliveryBoy: rider._id,
+      orderId,
+      restaurantId,
+      pickupAddress,
+      deliveryAddress,
+      items: Array.isArray(items) ? items : []
+    });
+
+    return res.status(201).json({
+      message: "Delivery request sent to rider",
+      task
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.acceptDelivery = async (req, res) => {
+  try {
+    const task = await DeliveryTask.findOne({
+      _id: req.params.taskId,
+      deliveryBoy: req.deliveryBoy.id,
+      status: "offered"
+    });
+
+    if (!task) {
+      return res.status(404).json({ message: "Offered delivery task not found" });
+    }
+
+    const rider = await DeliveryBoy.findOneAndUpdate(
       { _id: req.deliveryBoy.id, availability: "online", activeTask: null },
-      { $set: { availability: "busy", activeTask: task._id } },
+      { availability: "busy", activeTask: task._id },
       { new: true }
     );
-    if (!boy) return res.status(409).json({ message: "You are not available to accept a task" });
+
+    if (!rider) {
+      return res.status(400).json({ message: "Rider must be online and free to accept a delivery" });
+    }
 
     task.status = "accepted";
     task.responseAt = new Date();
     await task.save();
-    return res.json({ message: "Task accepted. You are now busy.", task, availability: boy.availability });
-  } catch (error) {
-    console.error("Respond task:", error);
-    res.status(500).json({ message: "Server error" });
+
+    return res.json({ message: "Delivery accepted", task });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
   }
 };
 
-// PATCH /api/delivery-boys/tasks/:taskId/status { status: "picked_up" | "delivered" }
-exports.updateTaskStatus = async (req, res) => {
-  const { status } = req.body;
-  if (!["picked_up", "delivered"].includes(status)) return res.status(400).json({ message: "status must be picked_up or delivered" });
+exports.rejectDelivery = async (req, res) => {
   try {
-    const task = await DeliveryTask.findOne({ _id: req.params.taskId, deliveryBoy: req.deliveryBoy.id });
-    if (!task) return res.status(404).json({ message: "Task not found" });
-    const allowed = (task.status === "accepted" && status === "picked_up") || (task.status === "picked_up" && status === "delivered");
-    if (!allowed) return res.status(409).json({ message: `Cannot change task from ${task.status} to ${status}` });
-    task.status = status;
+    const task = await DeliveryTask.findOne({
+      _id: req.params.taskId,
+      deliveryBoy: req.deliveryBoy.id,
+      status: "offered"
+    });
+
+    if (!task) {
+      return res.status(404).json({ message: "Offered delivery task not found" });
+    }
+
+    task.status = "declined";
+    task.responseAt = new Date();
     await task.save();
 
-    if (status === "delivered") {
-      await DeliveryBoy.findByIdAndUpdate(req.deliveryBoy.id, { $set: { availability: "online", activeTask: null } });
-    }
-    res.json({ message: status === "delivered" ? "Delivery completed. You are available again." : "Order picked up", task, availability: status === "delivered" ? "online" : "busy" });
-  } catch (error) {
-    console.error("Task status update:", error);
-    res.status(500).json({ message: "Server error" });
+    return res.json({ message: "Delivery rejected", task });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
   }
 };
 
-// Internal restaurant-service API: list online boys
-exports.getOnlineDeliveryBoys = async (req, res) => {
+exports.cancelDeliveryAssignment = async (req, res) => {
   try {
-    const boys = await DeliveryBoy.find({ availability: "online", activeTask: null }).select("name phone availability");
-    res.json({ deliveryBoys: boys });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
+    const cancellableStatuses = ["offered", "accepted", "picking_up", "arrived_at_restaurant"];
+    const task = await DeliveryTask.findById(req.params.taskId);
+
+    if (!task) {
+      return res.status(404).json({ message: "Delivery task not found" });
+    }
+
+    if (!cancellableStatuses.includes(task.status)) {
+      return res.status(400).json({
+        message: `Cannot cancel delivery in '${task.status}' status`
+      });
+    }
+
+    task.status = "cancelled";
+    task.cancelledAt = new Date();
+    await task.save();
+
+    await DeliveryBoy.findOneAndUpdate(
+      { _id: task.deliveryBoy, activeTask: task._id },
+      { availability: "online", activeTask: null }
+    );
+
+    return res.json({ message: "Delivery assignment cancelled", task });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
   }
 };
 
-// Internal restaurant-service API: offer a task to one online boy
-exports.offerTask = async (req, res) => {
-  try {
-    const { deliveryBoyId, orderId, restaurantId, pickupAddress, deliveryAddress, items } = req.body;
-    if (!deliveryBoyId || !orderId || !restaurantId || !pickupAddress || !deliveryAddress) {
-      return res.status(400).json({ message: "deliveryBoyId, orderId, restaurantId, pickupAddress and deliveryAddress are required" });
+exports.startPickup = (req, res) =>
+  transitionTaskStatus(req, res, {
+    allowedFrom: ["accepted"],
+    nextStatus: "picking_up",
+    timestampField: "pickupStartedAt"
+  });
+
+exports.arriveAtRestaurant = (req, res) =>
+  transitionTaskStatus(req, res, {
+    allowedFrom: ["picking_up"],
+    nextStatus: "arrived_at_restaurant",
+    timestampField: "arrivedAtRestaurantAt"
+  });
+
+exports.confirmOrderPickup = (req, res) =>
+  transitionTaskStatus(req, res, {
+    allowedFrom: ["arrived_at_restaurant"],
+    nextStatus: "picked_up",
+    timestampField: "pickedUpAt"
+  });
+
+exports.startDelivery = (req, res) =>
+  transitionTaskStatus(req, res, {
+    allowedFrom: ["picked_up"],
+    nextStatus: "out_for_delivery",
+    timestampField: "deliveryStartedAt"
+  });
+
+exports.arriveAtCustomer = (req, res) =>
+  transitionTaskStatus(req, res, {
+    allowedFrom: ["out_for_delivery"],
+    nextStatus: "delivered",
+    timestampField: "deliveredAt",
+    onComplete: async () => {
+      await DeliveryBoy.findByIdAndUpdate(req.deliveryBoy.id, {
+        availability: "online",
+        activeTask: null
+      });
     }
-    const boy = await DeliveryBoy.findOne({ _id: deliveryBoyId, availability: "online", activeTask: null });
-    if (!boy) return res.status(409).json({ message: "Delivery boy is not currently available" });
-    const task = await DeliveryTask.create({ deliveryBoy: boy._id, orderId, restaurantId, pickupAddress, deliveryAddress, items: items || [] });
-    res.status(201).json({ message: "Delivery task offered. Waiting for delivery boy response.", task });
-  } catch (error) {
-    console.error("Offer task:", error);
-    res.status(500).json({ message: "Server error" });
-  }
-};
+  });
