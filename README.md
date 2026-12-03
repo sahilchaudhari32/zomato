@@ -4,7 +4,7 @@ An event-driven food delivery backend inspired by Zomato, built with **Node.js**
 
 ---
 
-## PostMan Documentation : *https://zomato-449975.docs.buildwithfern.com/*
+## PostMan Documentation : *https://zomato-449975.docs.buildwithfern.com*
 
 ## Architecture Overview
 

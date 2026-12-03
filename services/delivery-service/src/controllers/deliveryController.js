@@ -179,6 +179,50 @@ exports.getRiderCurrentOrder = async (req, res) => {
   }
 };
 
+exports.getOfferedDeliveryRequests = async (req, res) => {
+  try {
+    const requests = await DeliveryTask.find({
+      deliveryBoy: req.deliveryBoy.id,
+      status: "offered"
+    }).sort({ createdAt: -1 });
+
+    return res.json({ requests });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getAllOfferedDeliveries = async (req, res) => {
+  try {
+    const filter = { status: "offered" };
+    if (req.query.orderId) {
+      filter.orderId = String(req.query.orderId);
+    }
+
+    const tasks = await DeliveryTask.find(filter)
+      .populate("deliveryBoy", "name email phone availability")
+      .sort({ createdAt: -1 });
+
+    return res.json({ count: tasks.length, tasks });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getDeliveryByOrderId = async (req, res) => {
+  try {
+    const tasks = await DeliveryTask.find({
+      orderId: String(req.params.orderId)
+    })
+      .populate("deliveryBoy", "name email phone availability")
+      .sort({ createdAt: -1 });
+
+    return res.json({ count: tasks.length, tasks });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
 exports.sendDeliveryRequest = async (req, res) => {
   try {
     const { deliveryBoyId, orderId, restaurantId, pickupAddress, deliveryAddress, items } = req.body;

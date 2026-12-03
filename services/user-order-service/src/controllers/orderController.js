@@ -62,27 +62,39 @@ const createOrder = async (
     const order =
       result.rows[0];
 
-    publishOrderEvent({
-      type: "order.created",
+    const transaction = req.body.transaction || {
+      amount: Number(order.total_amount),
+      status: "paid",
+      method: req.body.paymentMethod || "online",
+      transactionId: req.body.transactionId || `TXN-${order.id}`
+    };
 
-      orderId:
-        order.id,
-
-      userId:
-        order.user_id,
-
-      restaurantId:
-        order.restaurant_id,
-
-      items:
-        order.items,
-
-      totalAmount:
-        order.total_amount,
-
-      deliveryAddress:
-        order.delivery_address
-    });
+    try {
+      publishOrderEvent({
+        type: "order.created",
+        orderId: order.id,
+        userId: order.user_id,
+        restaurantId: order.restaurant_id,
+        items: order.items,
+        totalAmount: order.total_amount,
+        deliveryAddress: order.delivery_address,
+        transaction
+      });
+    } catch (mqError) {
+      console.error("RabbitMQ publish failed, falling back to HTTP delivery request:", mqError.message);
+      const deliveryUrl = process.env.DELIVERY_SERVICE_URL || "http://localhost:5003";
+      fetch(`${deliveryUrl}/api/riders/delivery/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: String(order.id),
+          restaurantId: String(order.restaurant_id),
+          pickupAddress: req.body.pickupAddress || "Restaurant Address",
+          deliveryAddress: order.delivery_address,
+          items: order.items
+        })
+      }).catch((err) => console.error("HTTP fallback to delivery-service failed:", err.message));
+    }
 
     res.status(201).json({
       message:
@@ -298,9 +310,42 @@ const cancelOrder =
     }
   };
 
+// INTERNAL: GET ORDERS BY RESTAURANT ID
+const getOrdersByRestaurantInternal = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `
+      SELECT
+        id,
+        user_id,
+        restaurant_id,
+        items,
+        total_amount,
+        delivery_address,
+        status,
+        created_at
+      FROM orders
+      WHERE restaurant_id = $1
+      ORDER BY created_at DESC
+      `,
+      [String(req.params.restaurantId)]
+    );
+
+    return res.json({
+      orders: result.rows
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({
+      message: "Server error"
+    });
+  }
+};
+
 module.exports = {
   createOrder,
   getOrders,
   getOrderById,
-  cancelOrder
+  cancelOrder,
+  getOrdersByRestaurantInternal
 };

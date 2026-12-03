@@ -7,11 +7,17 @@ const {
   createOrder,
   getOrders,
   getOrderById,
-  cancelOrder
+  cancelOrder,
+  getOrdersByRestaurantInternal
 } = require("../controllers/orderController");
 
 const router =
   express.Router();
+
+router.get(
+  "/internal/restaurant/:restaurantId",
+  getOrdersByRestaurantInternal
+);
 
 router.use(auth);
 

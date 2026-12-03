@@ -1,32 +1,26 @@
-const express =
-  require("express");
+const express = require("express");
+const auth = require("../middleware/auth");
 
 const {
+  registerRestaurant,
+  loginRestaurant,
+  getRestaurantOrders,
+  updateRestaurantOrderStatus,
   createRestaurant,
   getRestaurants,
   getRestaurantById
-} =
-  require("../controllers/restaurantController");
+} = require("../controllers/restaurantController");
 
-const router =
-  express.Router();
+const router = express.Router();
 
+router.post("/register", registerRestaurant);
+router.post("/login", loginRestaurant);
 
-router.post(
-  "/",
-  createRestaurant
-);
+router.get("/orders", auth, getRestaurantOrders);
+router.patch("/orders/:orderId/status", auth, updateRestaurantOrderStatus);
 
-router.get(
-  "/",
-  getRestaurants
-);
+router.post("/", createRestaurant);
+router.get("/", getRestaurants);
+router.get("/:id", getRestaurantById);
 
-router.get(
-  "/:id",
-  getRestaurantById
-);
-
-
-module.exports =
-  router;
+module.exports = router;

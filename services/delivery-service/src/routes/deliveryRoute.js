@@ -12,6 +12,9 @@ router.patch("/status/offline", auth, controller.goOffline);
 router.get("/status", auth, controller.getRiderStatus);
 
 router.get("/orders/current", auth, controller.getRiderCurrentOrder);
+router.get("/delivery/requests", auth, controller.getOfferedDeliveryRequests);
+router.get("/delivery/offered", controller.getAllOfferedDeliveries);
+router.get("/delivery/order/:orderId", controller.getDeliveryByOrderId);
 
 router.post("/delivery/request", controller.sendDeliveryRequest);
 router.post("/delivery/:taskId/accept", auth, controller.acceptDelivery);

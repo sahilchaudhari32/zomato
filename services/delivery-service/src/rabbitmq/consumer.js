@@ -18,6 +18,16 @@ const fetchPickupAddress = async (restaurantId) => {
 };
 
 const handleOrderCreated = async (event) => {
+  const existingTask = await DeliveryTask.findOne({
+    orderId: String(event.orderId),
+    status: { $nin: ["declined", "cancelled"] }
+  });
+
+  if (existingTask) {
+    console.log(`Delivery task already exists for order ${event.orderId}`);
+    return;
+  }
+
   const rider = await DeliveryBoy.findOne({
     availability: "online",
     activeTask: null
